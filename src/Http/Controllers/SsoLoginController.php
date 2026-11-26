@@ -6,7 +6,7 @@ use App\Http\Controllers\Controller;
 use DevOps213\SSOauthenticated\Http\Controllers\Concerns\InteractsWithDeviceSecurity;
 use DevOps213\SSOauthenticated\Models\SsoToken;
 use DevOps213\SSOauthenticated\Support\SsoLoginProbe;
-use DevOps213\SSOauthenticated\Support\SsoTotpClient;
+use DevOps213\SSOauthenticated\Support\TotpVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -111,7 +111,7 @@ class SsoLoginController extends Controller
             ]);
 
             return $this->backToLoginWithError(
-                __('Echec de la connexion SSO. Veuillez reessayer ou utiliser la connexion hors SSO.')
+                __('Echec de la connexion SSO. Veuillez reessayer ou utiliser la connexion avec Google Authenticator.')
             );
         }
     }
@@ -202,7 +202,7 @@ class SsoLoginController extends Controller
         }
 
         if (!empty($contexte['sso_erreur'])) {
-            return __('Le serveur SSO est injoignable. Veuillez reessayer ou utiliser la connexion hors SSO.');
+            return __('Le serveur SSO est injoignable. Veuillez reessayer ou utiliser la connexion avec Google Authenticator.');
         }
 
         if (($contexte['sso_http'] ?? null) === 401) {
@@ -338,7 +338,7 @@ class SsoLoginController extends Controller
                 $appareil = (($user->dfa ?? 0) == 1) ? $this->checkDFA($request, $user) : 'confirmed';
             } elseif ($this->isKnownDevice($request, $user)) {
                 $appareil = 'confirmed';
-            } elseif (SsoTotpClient::enabled($user->id)) {
+            } elseif (TotpVerifier::enabled($user->id)) {
                 $appareil = 'verify';
                 $methode = 'totp';
             } else {
@@ -399,7 +399,7 @@ class SsoLoginController extends Controller
         $methode = $this->pendingQrMethod($request);
 
         if ($methode === 'totp') {
-            $totp = SsoTotpClient::check($user->id, (string) $request->input('code'));
+            $totp = TotpVerifier::check($user->id, (string) $request->input('code'));
 
             if (!$totp || $totp['valid'] !== true) {
                 return view('ssoauth::auth.qr-verify', [

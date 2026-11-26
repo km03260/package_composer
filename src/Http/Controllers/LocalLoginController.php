@@ -5,7 +5,7 @@ namespace DevOps213\SSOauthenticated\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use DevOps213\SSOauthenticated\Http\Controllers\Concerns\InteractsWithDeviceSecurity;
-use DevOps213\SSOauthenticated\Support\SsoTotpClient;
+use DevOps213\SSOauthenticated\Support\TotpVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -59,12 +59,12 @@ class LocalLoginController extends Controller
         }
 
         // --- Google Authenticator : remplace le code par e-mail quand le
-        // compte l'a active (verifie par le SSO, ou repli sur l'e-mail si le
-        // SSO ne repond pas) ---
-        $totpActif = SsoTotpClient::enabled($user->id);
+        // compte l'a active (verifie localement ; repli sur l'e-mail si la
+        // verification est impossible) ---
+        $totpActif = TotpVerifier::enabled($user->id);
 
         if ($totpActif === null) {
-            // SSO injoignable : on ne sait pas si le compte a Google
+            // Verification impossible : on ne sait pas si le compte a Google
             // Authenticator. L'appareil doit alors etre deja reconnu, sinon
             // un code est envoye par e-mail, meme sans dfa.
             if ($request->code && !$this->verifyDeviceCode($request->code, $user)) {
@@ -96,7 +96,7 @@ class LocalLoginController extends Controller
                 ], 401);
             }
 
-            $totp = SsoTotpClient::check($user->id, $codeTotp);
+            $totp = TotpVerifier::check($user->id, $codeTotp);
 
             if (!$totp || $totp['valid'] !== true) {
                 return response()->json([
@@ -160,8 +160,9 @@ class LocalLoginController extends Controller
     /**
      * Connexion avec Google Authenticator : identifiant + mot de passe + code.
      *
-     * Le code est verifie par le SSO, qui bloque le compte 5 minutes apres 5
-     * codes errones. Le message d'erreur est le meme que le compte existe ou
+     * Le code est verifie par le module lui-meme (TotpVerifier), sans appel
+     * au SSO : cette connexion reste possible quand le SSO est en panne. Le
+     * compte est bloque 5 minutes apres 5 codes errones. Le message d'erreur est le meme que le compte existe ou
      * non, que le mot de passe soit faux ou que Google Authenticator ne soit
      * pas active.
      */
@@ -187,12 +188,12 @@ class LocalLoginController extends Controller
             return $refus;
         }
 
-        $totp = SsoTotpClient::check($user->id, (string) $request->code);
+        $totp = TotpVerifier::check($user->id, (string) $request->code);
 
         if ($totp === null) {
             return response()->json([
                 'success' => false,
-                'message' => __('Le serveur SSO est injoignable. Utilisez la connexion avec mot de passe.'),
+                'message' => __('Connexion avec Google Authenticator indisponible sur cette application. Contactez l\'administrateur.'),
             ], 503);
         }
 

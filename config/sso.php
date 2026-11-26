@@ -26,13 +26,21 @@ return [
     // Appels serveur a serveur vers le SSO (client_id + client_secret) :
     //  - token_path     : echange du code d'autorisation recu par le navigateur ;
     //  - qr_verify_path : validation d'un QR code ephemere ;
-    //  - totp_path      : verification d'un code Google Authenticator ;
     //  - verify_path    : verification d'un jeton d'acces (middleware SsoAuth).
     'token_path' => env('SSO_TOKEN_PATH', '/api/sso/token'),
     'qr_verify_path' => env('SSO_QR_VERIFY_PATH', '/api/sso/qr/verify'),
-    'totp_path' => env('SSO_TOTP_PATH', '/api/sso/totp/verify'),
     'verify_path' => env('SSO_VERIFY_PATH', '/api/sso/verify'),
     'verify_timeout' => env('SSO_VERIFY_TIMEOUT', 5),
+
+    // Google Authenticator, verifie par le module lui-meme (sans appel au
+    // SSO, donc meme quand il est injoignable) :
+    //  - totp_key        : meme valeur que SSO_TOTP_KEY du serveur SSO ;
+    //  - totp_connection : connexion base de donnees ou lire la table (vide =
+    //    connexion par defaut, qui doit contenir sso_user_totp) ;
+    //  - totp_table      : table des secrets, ecrite par le SSO.
+    'totp_key' => env('SSO_TOTP_KEY'),
+    'totp_connection' => env('SSO_TOTP_CONNECTION'),
+    'totp_table' => env('SSO_TOTP_TABLE', 'sso_user_totp'),
 
     // Diagnostic de la connexion SSO. Actif, il trace chaque connexion
     // reussie (host, scheme, id de session) et affiche sur la page de login
