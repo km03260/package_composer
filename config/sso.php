@@ -19,7 +19,20 @@ return [
     'client_id' => env('SSO_CLIENT_ID', 'your-client-id'),
 
     // Client secret assigned to your application by the SSO server
-    'client_secret' => env('SSO_CLIENT_SECRET', 'your-client-secret'),
+    // (php artisan sso:module-secret sur le serveur SSO). Utilise uniquement
+    // cote serveur : il ne doit jamais apparaitre dans une page.
+    'client_secret' => env('SSO_CLIENT_SECRET'),
+
+    // Appels serveur a serveur vers le SSO (client_id + client_secret) :
+    //  - token_path     : echange du code d'autorisation recu par le navigateur ;
+    //  - qr_verify_path : validation d'un QR code ephemere ;
+    //  - totp_path      : verification d'un code Google Authenticator ;
+    //  - verify_path    : verification d'un jeton d'acces (middleware SsoAuth).
+    'token_path' => env('SSO_TOKEN_PATH', '/api/sso/token'),
+    'qr_verify_path' => env('SSO_QR_VERIFY_PATH', '/api/sso/qr/verify'),
+    'totp_path' => env('SSO_TOTP_PATH', '/api/sso/totp/verify'),
+    'verify_path' => env('SSO_VERIFY_PATH', '/api/sso/verify'),
+    'verify_timeout' => env('SSO_VERIFY_TIMEOUT', 5),
 
     // Diagnostic de la connexion SSO. Actif, il trace chaque connexion
     // reussie (host, scheme, id de session) et affiche sur la page de login

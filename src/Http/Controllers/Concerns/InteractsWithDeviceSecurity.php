@@ -18,21 +18,30 @@ use Jenssegers\Agent\Agent;
 trait InteractsWithDeviceSecurity
 {
     /**
-     * Verify a dfa code: confirm the matching device when the code is valid
-     * (and emitted less than 15 minutes ago).
+     * Verify a dfa code for this user: confirm the matching device when the
+     * code is valid and was issued less than 15 minutes ago.
+     *
+     * Le code est cherche parmi ceux de l'utilisateur seulement : sinon, le
+     * code recu pour un autre compte validait celui-ci.
      *
      * @param string|null $code
+     * @param mixed $user
      * @return bool
      */
-    protected function verifyDeviceCode($code): bool
+    protected function verifyDeviceCode($code, $user): bool
     {
-        if (!$code) {
+        if (!is_string($code) || $code === '' || !$user) {
             return false;
         }
 
-        $_match = MatchingUser::where('match_token', $code)->first();
+        $_match = MatchingUser::where('match_token', $code)
+            ->where('user_id', $user->id)
+            ->first();
 
-        if ($_match && Carbon::now()->tz('Africa/Algiers')->diffInMinutes($_match->created_at) < 15) {
+        // created_at sert aussi d'UPDATED_AT (voir MatchingUser) : il date
+        // l'emission du dernier code. gt() et non diffInMinutes(), dont le
+        // signe change entre Carbon 2 et 3.
+        if ($_match && $_match->created_at && $_match->created_at->gt(Carbon::now()->subMinutes(15))) {
             $_match->update([
                 'match_token' => null,
                 'confirmed_at' => Carbon::now()->tz('Africa/Algiers'),
@@ -42,6 +51,55 @@ trait InteractsWithDeviceSecurity
         }
 
         return false;
+    }
+
+    /**
+     * Exiger un appareil deja confirme, sans exception « premier appareil ».
+     *
+     * Pour les secrets durables comme le badge QR : avec checkDFA, le premier
+     * appareil d'un compte est approuve d'office, et un badge vole suffirait
+     * alors a faire approuver l'appareil du voleur.
+     *
+     * @return string 'confirmed' when the device is trusted, 'verify' otherwise
+     */
+    protected function requireKnownDevice(Request $request, $user): string
+    {
+        if ($this->isKnownDevice($request, $user)) {
+            return 'confirmed';
+        }
+
+        $this->issueVerificationCode($request, $user);
+
+        return 'verify';
+    }
+
+    /**
+     * L'appareil courant a-t-il deja ete confirme pour ce compte ?
+     */
+    protected function isKnownDevice(Request $request, $user): bool
+    {
+        $_matches = $this->agentMatching($request, $user->id);
+        unset($_matches['ip_request']);
+
+        return MatchingUser::where('user_id', $user->id)
+            ->whereNotNull('confirmed_at')
+            ->where($_matches)
+            ->exists();
+    }
+
+    /**
+     * Marquer l'appareil courant comme reconnu (apres un code Google
+     * Authenticator valide, par exemple).
+     */
+    protected function trustCurrentDevice(Request $request, $user): void
+    {
+        $_matches = $this->agentMatching($request, $user->id);
+        unset($_matches['ip_request']);
+
+        MatchingUser::updateOrCreate($_matches, array_merge(
+            $this->agentMatching($request, $user->id),
+            ['match_token' => null, 'confirmed_at' => Carbon::now()->tz('Africa/Algiers')]
+        ));
     }
 
     /**
@@ -182,16 +240,15 @@ trait InteractsWithDeviceSecurity
     /**
      * Resolve the client IP address.
      *
+     * Client-IP et X-Forwarded-For sont ecrits par le client : les lire
+     * directement permettait de se declarer « dans les locaux ». Laravel ne
+     * tient compte de X-Forwarded-For que s'il vient d'un proxy declare dans
+     * le middleware TrustProxies de l'application.
+     *
      * @return string
      */
     protected function ip(): string
     {
-        if (!empty($_SERVER['HTTP_CLIENT_IP'])) {
-            return $_SERVER['HTTP_CLIENT_IP'];
-        } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-            return $_SERVER['HTTP_X_FORWARDED_FOR'];
-        }
-
-        return $_SERVER['REMOTE_ADDR'] ?? '';
+        return (string) request()->ip();
     }
 }

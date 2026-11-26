@@ -5,6 +5,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        // Couleurs Gedivepro : jaune #f5c200 et noir.
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: { 50: '#fffbea', 100: '#fff9c4', 200: '#ffec80', 400: '#ffd21f', 500: '#f5c200', 600: '#e0ae00', 700: '#c09000', 800: '#8a6700' },
+                        ink: '#1a1a1a',
+                    },
+                },
+            },
+        };
+    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <title>
         @isset($title)
@@ -16,7 +29,7 @@
     @endisset
 </head>
 
-<body class="bg-transparent">
+<body class="bg-transparent antialiased text-gray-900">
 
     <!-- NAVBAR -->
     <!-- <nav class="bg-white border-b border-gray-200 sticky top-0 z-50">
@@ -77,20 +90,20 @@
     @endisset
 
     <script>
-        document.getElementById('menuBtn').onclick = () =>
-            document.getElementById('mobileMenu').classList.toggle('hidden');
+        document.getElementById('menuBtn')?.addEventListener('click', () =>
+            document.getElementById('mobileMenu')?.classList.toggle('hidden'));
 
-        document.getElementById('profileBtn').onclick = () =>
-            document.getElementById('profileMenu').classList.toggle('hidden');
+        document.getElementById('profileBtn')?.addEventListener('click', () =>
+            document.getElementById('profileMenu')?.classList.toggle('hidden'));
 
         document.addEventListener('click', e => {
             if (!e.target.closest('#profileBtn')) {
-                document.getElementById('profileMenu').classList.add('hidden');
+                document.getElementById('profileMenu')?.classList.add('hidden');
             }
         });
     </script>
 
-    <script src="{{ asset('ssoauth/js/sso-client.js') }}"></script>
+    <script src="{{ asset('ssoauth/js/sso-client.js') }}?v={{ @filemtime(public_path('ssoauth/js/sso-client.js')) }}"></script>
 
     @isset($extraJs)
         <script>

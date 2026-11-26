@@ -16,9 +16,9 @@ class SsoAuth
             return $next($request);
         }
 
-        // Get token from multiple sources
+        // Pas de jeton lu dans l'URL ou le corps de la requete : il finirait
+        // dans l'historique, les logs et l'en-tete Referer.
         $token = $request->bearerToken()
-            ?? $request->input('access_token')
             ?? $request->cookie('sso_access_token')
             ?? session('sso_access_token');
 
@@ -35,13 +35,13 @@ class SsoAuth
         }
 
         // Verify token with SSO server
-        $response = Http::timeout(10)->post(config('sso.server_url') . '/api/sso/verify', [
+        $response = Http::timeout(10)->acceptJson()->post(rtrim(config('sso.server_url'), '/') . '/' . ltrim(config('sso.verify_path', '/api/sso/verify'), '/'), [
             'token' => $token,
             'client_id' => config('sso.client_id'),
             'client_secret' => config('sso.client_secret')
         ]);
 
-        if (!$response->successful() || !$response->json()['valid']) {
+        if (!$response->successful() || !$response->json('valid')) {
             // Clear invalid token
             session()->forget('sso_access_token');
             setcookie('sso_access_token', '', time() - 3600, '/');

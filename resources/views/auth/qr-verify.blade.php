@@ -20,8 +20,13 @@
                 </h3>
 
                 <p class="text-sm text-gray-500 mb-6 text-center">
-                    Un code de vérification a été envoyé à votre adresse e-mail.
-                    Saisissez-le pour continuer.
+                    @if (($method ?? 'email') === 'totp')
+                        Ouvrez Google Authenticator et saisissez le code à 6 chiffres affiché
+                        pour votre compte. Un code de secours est aussi accepté.
+                    @else
+                        Un code de vérification a été envoyé à votre adresse e-mail.
+                        Saisissez-le pour continuer.
+                    @endif
                 </p>
 
                 @if (!empty($error))
@@ -34,19 +39,21 @@
 
                 <form method="POST" action="{{ route('auth.qr.authentication.verify') }}" class="space-y-4">
                     @csrf
-                    <input type="hidden" name="usersso" value="{{ $usersso }}">
-                    <input type="text" name="code" required autofocus placeholder="Code de vérification"
-                        class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <input type="text" name="code" required autofocus autocomplete="one-time-code"
+                        placeholder="{{ ($method ?? 'email') === 'totp' ? 'Code Google Authenticator' : 'Code de vérification' }}"
+                        class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                     <button type="submit"
-                        class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-md transition">
+                        class="w-full bg-brand-500 hover:bg-brand-600 text-ink font-semibold py-3 rounded-xl shadow-md transition">
                         Vérifier
                     </button>
                 </form>
 
+                @if (($method ?? 'email') !== 'totp')
                 <button type="button" id="qrResendBtn"
-                    class="mt-4 w-full text-sm text-indigo-600 hover:text-indigo-700 font-medium">
+                    class="mt-4 w-full text-sm text-brand-700 hover:text-brand-800 font-medium">
                     Renvoyer le code de vérification
                 </button>
+                @endif
 
             </div>
 
@@ -55,7 +62,7 @@
     </x-slot>
 
     <x-slot name="extraJs">
-        document.getElementById('qrResendBtn').addEventListener('click', async function () {
+        document.getElementById('qrResendBtn')?.addEventListener('click', async function () {
         const btn = this;
         const msg = document.getElementById('qrVerifyMsg');
         const original = btn.textContent;
@@ -69,7 +76,7 @@
         'X-CSRF-TOKEN': '{{ csrf_token() }}',
         'X-Requested-With': 'XMLHttpRequest'
         },
-        body: new URLSearchParams({ usersso: '{{ $usersso }}' })
+        body: new URLSearchParams()
         });
         const data = await res.json();
         msg.textContent = data.message || '';

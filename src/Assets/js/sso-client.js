@@ -8,7 +8,9 @@ class SsoClient {
         this.popupHeight = config.popupHeight || 470;
         this.tokenKey = config.tokenKey || 'sso_access_token';
         this.stateKey = config.stateKey || 'sso_state';
-        this.secretKey = config.secretKey || 'sso_secret_key'
+        // Aucun secret ici : tout ce qui est dans cette page est public. Le
+        // client_secret reste sur le serveur du module, qui echange le code.
+        this.ssoOrigin = new URL(this.ssoServerUrl, window.location.href).origin;
         this.redirectGuardKey = config.redirectGuardKey || 'sso_redirect_attempt'
     }
 
@@ -40,7 +42,6 @@ class SsoClient {
             client_id: this.clientId,
             redirect_uri: this.redirectUri,
             state: state,
-            secret_key: this.secretKey,
             scope: this.scopes.join(',')
         })}`;
 
@@ -125,7 +126,6 @@ class SsoClient {
             client_id: this.clientId,
             redirect_uri: this.redirectUri,
             state: state,
-            secret_key: this.secretKey,
             scope: this.scopes.join(',')
         })}`;
 
@@ -148,56 +148,40 @@ class SsoClient {
 
         // Message handler
         const messageHandler = (event) => {
-            // Check message type
-            if (event.data.type === 'SSO_POPUP_READY') {
+            // Seuls les messages de la popup du SSO sont lus : toute autre
+            // fenetre peut poster ici.
+            if (event.origin !== this.ssoOrigin || event.source !== popup || !event.data) {
+                return;
+            }
 
-                // You can send a request for token if needed
+            if (event.data.type === 'SSO_POPUP_READY') {
                 if (popup && !popup.closed) {
-                    popup.postMessage({ type: 'SSO_REQUEST_TOKEN' }, '*');
+                    popup.postMessage({ type: 'SSO_REQUEST_TOKEN' }, this.ssoOrigin);
                 }
             }
             else if (event.data.type === 'SSO_LOGIN_SUCCESS') {
                 const storedState = localStorage.getItem(this.stateKey);
 
-                if (event.data.state !== storedState) {
+                if (!event.data.code || event.data.state !== storedState) {
                     onError?.('Authentication failed');
                     cleanup();
                     return;
-                }
-
-                // store token
-                localStorage.setItem(this.tokenKey, event.data.access_token);
-
-                if (event.data.user) {
-                    localStorage.setItem('sso_user', JSON.stringify(event.data.user));
                 }
 
                 localStorage.removeItem(this.stateKey);
 
                 cleanup();
 
-                onSuccess?.({
-                    token: event.data.access_token,
-                    user: event.data.user
-                });
+                onSuccess?.({ user: event.data.user || {} });
 
-                // Le retour se fait sur l'URL de callback configuree. Un
-                // chemin en dur casse des que l'application prefixe les
-                // routes du package : la navigation aboutit alors sur une
-                // 404 renvoyee vers /login, et la boucle recommence.
-                const separator = this.redirectUri.indexOf('?') === -1 ? '?' : '&';
-
-                window.location.href = this.redirectUri + separator +
-                    'token=' + encodeURIComponent(event.data.access_token);
-
+                // Le code part vers le serveur du module, qui l'echange aupres
+                // du SSO. Il est a usage unique et expire en une minute.
+                window.location.href = this._callbackUrl(event.data.code, event.data.state);
 
             } else if (event.data.type === 'SSO_LOGIN_ERROR') {
                 console.error('Login error:', event.data.message);
                 onError?.(event.data.message || 'Login failed');
                 cleanup();
-
-            } else if (event.data.type === 'SSO_POPUP_CLOSED') {
-                // Don't call onError here - let the interval handler do it
             }
         };
 
@@ -244,7 +228,6 @@ class SsoClient {
             client_id: this.clientId,
             redirect_uri: this.redirectUri,
             state: state,
-            secret_key: this.secretKey,
             scope: this.scopes.join(',')
         })}`;
 
@@ -289,19 +272,15 @@ class SsoClient {
 
         // Message handler from iframe
         const messageHandler = (event) => {
-
-            // IMPORTANT: Verify origin for security
-            const allowedHost = new URL(this.ssoServerUrl).host;
-
-            if (!event.origin.includes(allowedHost)) {
-                console.warn('Blocked origin:', event.origin);
+            // Origine exacte : `includes(host)` laissait passer
+            // sso.exemple.com.attaquant.test.
+            if (event.origin !== this.ssoOrigin || event.source !== iframe.contentWindow || !event.data) {
                 return;
             }
 
             if (event.data.type === 'SSO_LOGIN_SUCCESS') {
-                // Verify state
                 const storedState = localStorage.getItem(this.stateKey);
-                if (event.data.state !== storedState) {
+                if (!event.data.code || event.data.state !== storedState) {
                     console.error('State mismatch');
                     onError?.('Authentication failed - state mismatch');
                     cleanup();
@@ -309,27 +288,13 @@ class SsoClient {
                     return;
                 }
 
-                // Store token and user
-                if (event.data.access_token) {
-                    localStorage.setItem(this.tokenKey, event.data.access_token);
-                }
-                if (event.data.user) {
-                    localStorage.setItem('sso_user', JSON.stringify(event.data.user));
-                }
-
-                // Cleanup
                 localStorage.removeItem(this.stateKey);
                 cleanup();
-
-                // Hide modal
                 modal.style.display = 'none';
 
-                // Call success callback
-                onSuccess?.({
-                    token: event.data.access_token,
-                    user: event.data.user
-                });
+                onSuccess?.({ user: event.data.user || {} });
 
+                window.location.href = this._callbackUrl(event.data.code, event.data.state);
 
             } else if (event.data.type === 'SSO_LOGIN_ERROR') {
                 onError?.(event.data.message || 'Login failed');
@@ -348,8 +313,20 @@ class SsoClient {
         window.addEventListener('message', messageHandler);
     }
 
+    /**
+     * URL de retour sur le module, code en parametre.
+     */
+    _callbackUrl(code, state) {
+        const url = new URL(this.redirectUri, window.location.href);
+        url.searchParams.set('code', code);
+        if (state) url.searchParams.set('state', state);
+        return url.toString();
+    }
+
     generateState() {
-        return Math.random().toString(36).substring(2) + Date.now().toString(36);
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
     }
 
     // ... rest of the methods (verifyToken, logout, etc.)

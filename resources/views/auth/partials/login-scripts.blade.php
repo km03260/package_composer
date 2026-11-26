@@ -14,16 +14,12 @@ if (e.target === modal) {
 modal.style.display = 'none';
 }
 });
-function openSsoModal() {
-iframe.src = `${sso.ssoServerUrl}/sso/login/popup?...`;
-modal.style.display = 'flex';
-}
 
 
 const sso = new SsoClient({
 ssoServerUrl: '{{ config('sso.server_url') }}',
 clientId: '{{ config('sso.client_id') }}',
-secretKey: '{{ config('sso.client_secret') }}',
+// Pas de client_secret ici : cette page est publique.
 redirectUri: '{{ route('auth.sso.authentication') }}',
 scopes: ['read', 'write']
 });
@@ -32,164 +28,71 @@ document.getElementById('ssoLoginBtn').addEventListener('click', () => {
 loginSSOModel();
 });
 
-document.getElementById('bypassSsoBtn').addEventListener('click', () => {
-openLocalModal();
+
+// --- Connexion avec Google Authenticator : identifiant + mot de passe + code ---
+const totpModal = document.getElementById('totpLoginModal');
+
+document.getElementById('totpLoginBtn')?.addEventListener('click', () => {
+if (!totpModal) return;
+document.getElementById('totpError').classList.add('hidden');
+document.getElementById('totpSuccess').classList.add('hidden');
+document.getElementById('totpCode').value = '';
+document.getElementById('totpPassword').value = '';
+totpModal.classList.remove('hidden');
+setTimeout(() => document.getElementById('totpLogin').focus(), 100);
 });
 
-const qrModal = document.getElementById('qrModal');
-const qrFallback = document.getElementById('qrFallback');
-const qrScanStatus = document.getElementById('qrScanStatus');
-let html5QrCode = null;
-
-document.getElementById('qrLoginBtn').addEventListener('click', () => {
-openQrModal();
+document.getElementById('closeTotpModal')?.addEventListener('click', () => totpModal.classList.add('hidden'));
+totpModal?.addEventListener('click', (e) => {
+if (e.target === totpModal) totpModal.classList.add('hidden');
 });
 
-document.getElementById('closeQrModal').addEventListener('click', () => {
-closeQrModal();
-});
-
-qrModal.addEventListener('click', (e) => {
-if (e.target === qrModal) closeQrModal();
-});
-
-function openQrModal() {
-document.getElementById('qr-reader').innerHTML = '';
-qrFallback.classList.add('hidden');
-qrScanStatus.classList.add('hidden');
-qrScanStatus.textContent = '';
-qrModal.classList.remove('hidden');
-html5QrCode = new Html5Qrcode('qr-reader');
-html5QrCode.start(
-{ facingMode: 'environment' },
-{ fps: 10, qrbox: 250 },
-(decodedText) => handleQrResult(decodedText),
-() => {}
-).catch((err) => {
-console.error('QR scanner error:', err);
-qrFallback.classList.remove('hidden');
-});
+function totpSetBusy(busy) {
+const btn = document.getElementById('totpSubmitBtn');
+btn.disabled = busy;
+btn.querySelector('[data-label]').classList.toggle('hidden', busy);
+btn.querySelector('[data-busy]').classList.toggle('hidden', !busy);
 }
 
-function stopQrCamera() {
-const instance = html5QrCode;
-html5QrCode = null;
-if (instance) {
-try {
-instance.stop()
-.then(() => { try { instance.clear(); } catch(e) {} })
-.catch(() => { try { instance.clear(); } catch(e) {} });
-} catch(e) {}
-}
-}
-
-function closeQrModal() {
-qrModal.classList.add('hidden');
-qrFallback.classList.add('hidden');
-qrScanStatus.classList.add('hidden');
-document.getElementById('qr-reader').innerHTML = '';
-stopQrCamera();
-}
-
-let qrSubmitting = false;
-
-// Show an error inside the QR modal (keeps it open) and reveal the
-// fallback options (image upload / manual code) so the user can retry.
-function showQrError(message) {
-qrSubmitting = false;
-qrScanStatus.textContent = message;
-qrScanStatus.classList.remove('hidden');
-qrFallback.classList.remove('hidden');
-}
-
-function scanQrFile(file) {
-if (!file) return;
-qrScanStatus.classList.add('hidden');
-qrScanStatus.textContent = '';
-let tempDiv = document.getElementById('qr-file-scan-tmp');
-if (!tempDiv) {
-tempDiv = document.createElement('div');
-tempDiv.id = 'qr-file-scan-tmp';
-tempDiv.style.display = 'none';
-document.body.appendChild(tempDiv);
-}
-const scanner = new Html5Qrcode('qr-file-scan-tmp');
-scanner.scanFile(file, false)
-.then(decodedText => {
-try { scanner.clear(); } catch(e) {}
-handleQrResult(decodedText);
-})
-.catch(() => {
-try { scanner.clear(); } catch(e) {}
-qrScanStatus.textContent = "Aucun QR code trouvé dans cette image.";
-qrScanStatus.classList.remove('hidden');
-});
-}
-
-document.getElementById('qrFileInputMain').addEventListener('change', (e) => {
-scanQrFile(e.target.files[0]);
-e.target.value = '';
-});
-
-document.getElementById('qrFileInput').addEventListener('change', (e) => {
-scanQrFile(e.target.files[0]);
-e.target.value = '';
-});
-
-document.getElementById('qrManualSubmit').addEventListener('click', () => {
-const val = document.getElementById('qrManualInput').value.trim();
-if (val) handleQrResult(val);
-});
-
-document.getElementById('qrManualInput').addEventListener('keydown', (e) => {
-if (e.key === 'Enter') document.getElementById('qrManualSubmit').click();
-});
-
-async function handleQrResult(decodedText) {
-if (qrSubmitting) return;
-
-let usersso = null;
-try {
-const parsed = JSON.parse(decodedText);
-usersso = parsed.usersso;
-} catch (e) {
-usersso = decodedText.trim();
-}
-
-if (!usersso) {
-showQrError('QR code invalide ou illisible.');
-return;
-}
-
-// Stop the camera so the continuous scanner doesn't fire repeatedly while
-// we authenticate, but keep the modal open in case we need to show an error.
-qrSubmitting = true;
-stopQrCamera();
-qrScanStatus.classList.add('hidden');
+document.getElementById('totpLoginForm')?.addEventListener('submit', async function (e) {
+e.preventDefault();
+if (!this.reportValidity()) return;
+const errorDiv = document.getElementById('totpError');
+const successDiv = document.getElementById('totpSuccess');
+errorDiv.classList.add('hidden');
+totpSetBusy(true);
 
 try {
-const res = await fetch(`{{ route('auth.qr.authentication') }}?usersso=${encodeURIComponent(usersso)}`, {
+const response = await fetch('{{ route('auth.totp.login') }}', {
+method: 'POST',
 headers: {
 'Accept': 'application/json',
+'X-CSRF-TOKEN': this.querySelector('input[name="_token"]').value,
 'X-Requested-With': 'XMLHttpRequest'
-}
+},
+body: new FormData(this)
 });
-
 let data = {};
-try { data = await res.json(); } catch (e) {}
+try { data = await response.json(); } catch (err) {}
 
-// Success (2FA off) or dfa verification handoff: navigate.
-if (data.success || data.verify) {
-window.location.href = data.redirect || '{{ url('/') }}';
+if (response.ok && data.success) {
+successDiv.classList.remove('hidden');
+setTimeout(() => { window.location.href = data.redirect_url || '/'; }, 800);
 return;
 }
 
-showQrError(data.message || 'QR code invalide ou utilisateur introuvable.');
+const first = data.errors ? Object.values(data.errors)[0] : null;
+errorDiv.textContent = (first && first[0]) || data.message || 'Échec de la connexion. Veuillez réessayer.';
+errorDiv.classList.remove('hidden');
+document.getElementById('totpCode').value = '';
+document.getElementById('totpCode').focus();
 } catch (err) {
-console.error('QR authentication error:', err);
-showQrError('Erreur réseau. Vérifiez votre connexion.');
+errorDiv.textContent = 'Erreur réseau. Vérifiez votre connexion.';
+errorDiv.classList.remove('hidden');
+} finally {
+totpSetBusy(false);
 }
-}
+});
 
 function isServerNotFoundError(error) {
 const msg = (error || '').toString().toLowerCase();
@@ -243,7 +146,7 @@ function loginSSOModel(automatic = false) {
 if (automatic && !ssoAutoAttemptAllowed()) {
 showMessage(
 "La connexion SSO n'aboutit pas : vous revenez sur cette page a chaque tentative. "
-+ "Cliquez sur « Sign in with SSO » pour reessayer, ou utilisez « Connexion hors SSO ».",
++ "Cliquez sur « Se connecter avec le SSO » pour réessayer, ou choisissez une autre méthode.",
 'error',
 true
 );
@@ -283,13 +186,14 @@ function updateUserUI(data) {
 // partir de `redirectUri`. La refaire ici lancait deux navigations
 // concurrentes vers deux URL potentiellement differentes.
 const loginBtn = document.getElementById('ssoLoginBtn');
-loginBtn.textContent = `Welcome, ${data.user.Prenom || data.user.Email}`;
+loginBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
+loginBtn.append(` Bienvenue ${(data.user && data.user.name) || ''}, redirection…`);
 loginBtn.disabled = true;
 }
 
 document.getElementById('logoutBtn').addEventListener('click', () => {
 sso.logout();
-showMessage('Logged out successfully', 'success');
+showMessage('Vous êtes déconnecté.', 'success');
 showLoginButton();
 });
 
@@ -325,7 +229,7 @@ messageDiv.innerHTML = `
             <p class="text-xs mt-1 text-red-600 leading-relaxed">
                 Impossible de joindre le serveur d'authentification.<br>
                 Veuillez contacter votre administrateur ou utiliser
-                <strong>Connexion hors SSO</strong>.
+                une autre méthode de connexion.
             </p>
         </div>
     </div>
@@ -337,9 +241,9 @@ function showMessage(text, type, persist = false) {
 const messageDiv = document.getElementById('message');
 messageDiv.textContent = text;
 messageDiv.className =
-`mt-4 px-4 py-2 rounded-xl font-medium text-left ${type === 'error'
-? 'bg-red-100 text-red-700'
-: 'bg-green-100 text-green-700'
+`mt-4 px-4 py-3 rounded-xl text-sm text-left border ${type === 'error'
+? 'bg-red-50 border-red-200 text-red-700'
+: 'bg-emerald-50 border-emerald-200 text-emerald-700'
 }`;
 messageDiv.classList.remove('hidden');
 
@@ -354,148 +258,6 @@ messageDiv.className = 'mt-4 hidden';
 }
 
 
-// --- Connexion hors SSO (local login) ---
-const localModal = document.getElementById('localLoginModal');
-
-document.getElementById('closeLocalModal').addEventListener('click', () => {
-localModal.classList.add('hidden');
-});
-
-localModal.addEventListener('click', (e) => {
-if (e.target === localModal) localModal.classList.add('hidden');
-});
-
-function openLocalModal() {
-resetLocalModal();
-localModal.classList.remove('hidden');
-setTimeout(() => document.getElementById('localLogin').focus(), 100);
-}
-
-function resetLocalModal() {
-document.getElementById('localError').classList.add('hidden');
-document.getElementById('localSuccess').classList.add('hidden');
-document.getElementById('localVerifyBox').classList.add('hidden');
-document.getElementById('localLocatedBox').classList.add('hidden');
-document.getElementById('localLoginFields').classList.remove('hidden');
-}
-
-function localSetBusy(busy) {
-const btnText = document.getElementById('localBtnText');
-const loader = document.getElementById('localLoader');
-const submitBtn = document.getElementById('localSubmitBtn');
-btnText.classList.toggle('hidden', busy);
-loader.classList.toggle('hidden', !busy);
-submitBtn.disabled = busy;
-}
-
-document.getElementById('localLoginForm').addEventListener('submit', async function (e) {
-e.preventDefault();
-
-const form = this;
-const errorDiv = document.getElementById('localError');
-const successDiv = document.getElementById('localSuccess');
-
-errorDiv.classList.add('hidden');
-successDiv.classList.add('hidden');
-localSetBusy(true);
-
-try {
-const response = await fetch('{{ route('auth.local.login') }}', {
-method: 'POST',
-headers: {
-'Accept': 'application/json',
-'X-CSRF-TOKEN': form.querySelector('input[name="_token"]').value,
-'X-Requested-With': 'XMLHttpRequest'
-},
-body: new FormData(form)
-});
-
-const data = await response.json();
-
-localSetBusy(false);
-
-if (data.success) {
-successDiv.classList.remove('hidden');
-setTimeout(() => {
-window.location.href = data.redirect_url || '/';
-}, 1200);
-return;
-}
-
-const verifyBox = document.getElementById('localVerifyBox');
-const locatedBox = document.getElementById('localLocatedBox');
-const loginFields = document.getElementById('localLoginFields');
-
-if (data.located) {
-locatedBox.classList.remove('hidden');
-verifyBox.classList.add('hidden');
-loginFields.classList.add('hidden');
-} else if (data.verify) {
-// Keep login/password in the form (hidden) so they are resubmitted with the code.
-verifyBox.classList.remove('hidden');
-locatedBox.classList.add('hidden');
-loginFields.classList.add('hidden');
-errorDiv.textContent = data.message || '';
-errorDiv.classList.toggle('hidden', !data.message);
-document.querySelector('#localVerifyBox input[name="code"]').focus();
-} else {
-errorDiv.textContent = data.message || 'Échec de la connexion. Veuillez réessayer.';
-errorDiv.classList.remove('hidden');
-}
-} catch (err) {
-console.error('Local login error:', err);
-localSetBusy(false);
-errorDiv.textContent = 'Erreur réseau. Vérifiez votre connexion.';
-errorDiv.classList.remove('hidden');
-}
-});
-
-document.getElementById('localResendBtn').addEventListener('click', async function () {
-const form = document.getElementById('localLoginForm');
-const errorDiv = document.getElementById('localError');
-const successDiv = document.getElementById('localSuccess');
-const btn = this;
-
-errorDiv.classList.add('hidden');
-successDiv.classList.add('hidden');
-btn.disabled = true;
-const original = btn.textContent;
-btn.textContent = 'Envoi...';
-
-const payload = new FormData();
-payload.append('login', form.querySelector('input[name="login"]').value);
-payload.append('password', form.querySelector('input[name="password"]').value);
-
-try {
-const response = await fetch('{{ route('auth.local.resend') }}', {
-method: 'POST',
-headers: {
-'Accept': 'application/json',
-'X-CSRF-TOKEN': form.querySelector('input[name="_token"]').value,
-'X-Requested-With': 'XMLHttpRequest'
-},
-body: payload
-});
-
-const data = await response.json();
-
-if (data.success) {
-successDiv.textContent = data.message || 'Un nouveau code a été envoyé.';
-successDiv.classList.remove('hidden');
-} else {
-errorDiv.textContent = data.message || "Impossible d'envoyer le code.";
-errorDiv.classList.remove('hidden');
-}
-} catch (err) {
-console.error('Resend code error:', err);
-errorDiv.textContent = 'Erreur réseau. Vérifiez votre connexion.';
-errorDiv.classList.remove('hidden');
-} finally {
-btn.disabled = false;
-btn.textContent = original;
-}
-});
-
 @if (($autoLoginSso ?? false))
 // Ouverture de la fenetre de connexion des l'arrivee sur la page, sans
 // geste utilisateur. Le SSO y est en contexte top-level, donc ses
@@ -505,3 +267,21 @@ window.addEventListener('load', () => {
 loginSSOModel(true);
 });
 @endif
+
+// Afficher / masquer le mot de passe.
+document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+btn.addEventListener('click', () => {
+const input = document.getElementById(btn.dataset.togglePassword);
+const visible = input.type === 'password';
+input.type = visible ? 'text' : 'password';
+btn.querySelector('i').className = (visible ? 'fas fa-eye-slash' : 'fas fa-eye') + ' text-sm';
+btn.setAttribute('aria-label', visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+});
+});
+
+// Echap ferme la fenetre ouverte.
+document.addEventListener('keydown', (e) => {
+if (e.key !== 'Escape') return;
+totpModal?.classList.add('hidden');
+if (modal.style.display === 'flex') modal.style.display = 'none';
+});

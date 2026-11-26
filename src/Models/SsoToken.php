@@ -153,13 +153,51 @@ class SsoToken extends Model
         return $this->getRemainingTime() < 300; // 5 minutes
     }
 
-    public function scopeGetTokenRelatedUser($query, $token)
+    /**
+     * Retrouver le jeton valide correspondant a un access token en clair.
+     *
+     * Methode statique et non `scopeGetTokenRelatedUser`. Un scope qui ne
+     * renvoie rien est remplace par le Builder lui-meme -- Eloquent fait
+     * `$result = $scope(...) ?? $this` dans `callScope()`. L'appelant
+     * recevait donc un Builder au lieu de null quand le jeton etait absent
+     * ou expire, `?->user` ne court-circuitait pas, et la lecture levait
+     * « Property [user] does not exist on the Eloquent builder instance ».
+     *
+     * L'appel `SsoToken::GetTokenRelatedUser($token)` reste valable : seule
+     * la mecanique change, pas la signature vue de l'exterieur.
+     */
+    public static function GetTokenRelatedUser($token): ?self
     {
-        $hashedToken = hash('sha256', $token);
+        $ssoToken = self::findByAccessToken($token);
 
-        return SsoToken::where('access_token', $hashedToken)
-            ->where('expires_at', '>', now())
+        if (!$ssoToken || ($ssoToken->expires_at && $ssoToken->expires_at->isPast())) {
+            return null;
+        }
+
+        return $ssoToken;
+    }
+
+    /**
+     * Retrouver le jeton, expire ou non.
+     *
+     * L'expiration n'est volontairement pas filtree en SQL : l'appelant peut
+     * ainsi distinguer « ce jeton n'existe pas dans cette base » de « ce jeton
+     * existe mais parait deja expire » -- deux causes tres differentes, la
+     * seconde pointant souvent vers un decalage d'horloge ou de timezone
+     * entre le serveur SSO et le module.
+     */
+    public static function findByAccessToken($token): ?self
+    {
+        if (!is_string($token) || $token === '') {
+            return null;
+        }
+
+        // Un jeton emis pour un autre module ne vaut rien ici : la table est
+        // repliquee dans toutes les bases, il faut donc filtrer sur le module.
+        return self::where('access_token', hash('sha256', $token))
+            ->where('module_id', config('sso.client_id'))
             ->with('user')
+            ->orderByDesc('expires_at')
             ->first();
     }
 }
